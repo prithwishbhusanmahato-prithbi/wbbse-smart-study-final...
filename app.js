@@ -255,7 +255,9 @@
       MENU.map(function (m) {
         var hub = m[0].indexOf('hub:') === 0;
         return '<button data-a="go" data-top="1" data-v="' + (hub ? 'hub' : m[0]) + '"' + (hub ? ' data-type="' + m[0].slice(4) + '"' : '') + '>' + ic(m[2]) + m[1] + '</button>';
-      }).join('') + '</div></div>';
+      }).join('') + '</div>' +
+      '<button class="btn ghost block" data-a="hostedSync" style="margin-top:12px">নতুন কনটেন্ট আনো</button>' +
+      '<div class="muted small" style="text-align:center;margin-top:6px">' + (ls.get('hostedAt', '') ? 'শেষ হালনাগাদ: ' + fmtDate(ls.get('hostedAt', '')) : 'ইন্টারনেট থাকলে অ্যাডমিনের প্রকাশ করা নতুন নোট/MCQ/SAQ এখান থেকে আসে।') + '</div></div>';
     sh.hidden = false;
   }
   function closeSheet() { $('sheet').hidden = true; }
@@ -700,7 +702,7 @@
       '<section class="card" style="display:grid;gap:8px"><h2 style="font-size:1.1rem">সংরক্ষণ</h2><div>' + offlineTag() + '</div><div class="muted small">' + (W.db.mode === 'indexeddb' ? 'কনটেন্ট এই ডিভাইসের IndexedDB-তে রাখা হচ্ছে।' : 'এই ব্রাউজারে স্থায়ী সংরক্ষণ চালু নেই, তাই ডেটা সাময়িক। অ্যাপটি নিজের ব্রাউজারে (Chrome) খুললে স্থায়ী হবে।') + '</div></section>' +
       packCard() +
       pwaCard() +
-      '<section class="card" style="display:grid;gap:8px"><h2 style="font-size:1.1rem">অ্যাপ সম্পর্কে</h2><div class="row">' + logo(52) + '<div><b>' + esc(brandCfg().name) + '</b><br><span class="muted small">সংস্করণ ০.২৪ (পরীক্ষামূলক)</span></div></div><div>মালিক ও অ্যাডমিন: <b>Prithwish Bhusan Mahato (96)</b></div><div class="notice">বর্তমান কনটেন্ট শুধু নমুনা। এটি অফিসিয়াল WBBSE সিলেবাস বা পাঠ্যবইয়ের প্রতিনিধিত্ব করে না।</div><button class="btn ghost block" data-a="welcomeAgain">স্বাগত পর্দা আবার দেখো</button></section>';
+      '<section class="card" style="display:grid;gap:8px"><h2 style="font-size:1.1rem">অ্যাপ সম্পর্কে</h2><div class="row">' + logo(52) + '<div><b>' + esc(brandCfg().name) + '</b><br><span class="muted small">সংস্করণ ০.২৭ (পরীক্ষামূলক)</span></div></div><div>মালিক ও অ্যাডমিন: <b>Prithwish Bhusan Mahato (96)</b></div><div class="notice">বর্তমান কনটেন্ট শুধু নমুনা। এটি অফিসিয়াল WBBSE সিলেবাস বা পাঠ্যবইয়ের প্রতিনিধিত্ব করে না।</div><button class="btn ghost block" data-a="welcomeAgain">স্বাগত পর্দা আবার দেখো</button></section>';
     return { title: 'সেটিংস', sub: 'থিম, লেখার আকার, তথ্য', html: html };
   };
 
@@ -1828,6 +1830,14 @@
       '<div class="muted small">আনুমানিক ফাইলের আকার: <b>' + fmtBytes(est) + '</b>' + (est > 150 * 1024 * 1024 ? ' — অনেক বড়; PDF বাদ দিয়ে আলাদা ব্যাকআপ নেওয়া ভালো।' : '') + '</div>' +
       '<div class="row" style="gap:10px;flex-wrap:wrap"><button class="btn grow' + (S.p.busy ? ' busy' : '') + '" data-a="admBkDl"' + (S.p.busy ? ' disabled' : '') + '>' + (S.p.busy ? 'তৈরি হচ্ছে…' : 'ব্যাকআপ ডাউনলোড') + '</button>' + (o.pdfs ? '' : '<button class="mini" data-a="admBkShow">লেখা আকারে দেখাও / কপি</button>') + '</div>' +
       (S.p.bkText ? '<textarea id="bk-text" class="code-ta" readonly rows="8" aria-label="ব্যাকআপের লেখা">' + esc(S.p.bkText) + '</textarea><button class="mini" data-a="admBkCopy">কপি করো</button>' : '') + '</section>' +
+      '<section class="card form"><h2 style="font-size:1.1rem">সবার জন্য প্রকাশ করো</h2>' +
+      '<div class="muted small">তোমার ফোনের কনটেন্ট ছাত্রদের ফোনে নিজে যায় না। প্রকাশের ফাইল বানিয়ে সাইটে তুললে সবার অ্যাপ ইন্টারনেট পেলে নিজে সেটা নামিয়ে নেবে। (ছাত্রের অগ্রগতি, PDF ও সেটিংস এতে যায় না।)</div>' +
+      '<ol class="small" style="margin:0;padding-left:20px;display:grid;gap:4px"><li>নিচে “প্রকাশের ফাইল বানাও” চাপো — <b>content.json</b> নামে ফাইল নামবে।</li><li>GitHub-এ অ্যাপের রিপোজিটরিতে Add file → Upload files দিয়ে <b>ঠিক এই নামেই</b> তোলো (পুরোনোটা বদলে যাবে)।</li><li>২–৩ মিনিট পর ছাত্ররা অ্যাপ খুললে বা “আরও → নতুন কনটেন্ট আনো” চাপলে পাবে।</li></ol>' +
+      '<div class="small">' + (ls.get('hostedAt', '') ? 'শেষ প্রকাশের ফাইল: <b>' + fmtDate(ls.get('hostedAt', '')) + '</b>' : '<b>এখনো প্রকাশের ফাইল বানানো হয়নি।</b>') + '</div>' +
+      '<button class="btn block" data-a="admBkPub">প্রকাশের ফাইল বানাও (content.json)</button>' +
+      '<div class="muted small">এই ফোনে নিজে নিজে হালনাগাদ বন্ধ থাকে, যাতে তোমার সম্পাদনা মুছে না যায়।</div></section>' +
+      '<section class="card form"><h2 style="font-size:1.1rem">ক্লাউডে প্রকাশ — ইমপোর্ট করলেই সবার ফোনে</h2>' +
+      cloudCardHtml() + '</section>' +
       bkReportHtml() +
       '<section class="card form"><h2 style="font-size:1.1rem">রিস্টোর (ব্যাকআপ থেকে ফেরাও)</h2><div class="muted small">আগে নেওয়া ব্যাকআপ ফাইলটি (.json) বাছো। ফেরানোর আগে ফাইলটি যাচাই করে কী কী আছে দেখানো হবে।</div>' +
       '<label class="btn block' + (S.p.busy ? ' busy' : '') + '" for="bk-file">ব্যাকআপ ফাইল বেছে নাও</label><input class="vh" id="bk-file" type="file" accept=".json,application/json,text/plain" data-ch="bkFile"' + (S.p.busy ? ' disabled' : '') + '></section>' +
@@ -1868,6 +1878,32 @@
     if (!r.ok) { admMsg(r.error); return null; }
     return { bk: r.backup, scope: sc };
   }
+  function cloudProv() { return S.p.cloudProv || W.db.cloud.provider() || 'supabase'; }
+  function cloudCardHtml() {
+    var pv = cloudProv(), c = W.db.cloud.config() || {}, same = W.db.cloud.provider() === pv, inp = function (id, label, val, ph, type) {
+      return '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" type="' + (type || 'text') + '" value="' + esc(val || '') + '" placeholder="' + esc(ph || '') + '" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off"></div>';
+    }, chip = function (v, l) { return '<button data-a="admBkCloudProv" data-v="' + v + '" aria-pressed="' + (pv === v) + '">' + l + '</button>'; };
+    var name = pv === 'supabase' ? 'Supabase' : 'Firebase';
+    return '<div class="chips" role="group" aria-label="ক্লাউডের ধরন">' + chip('supabase', 'Supabase') + chip('firebase', 'Firebase') + '</div>' +
+      '<div class="muted small">' + (W.db.cloud.configured() ? 'এখন চালু: <b>' + esc(W.db.cloud.provider() === 'supabase' ? 'Supabase' : 'Firebase') + '</b> — ' + esc(W.db.cloud.label()) : '<b>এখনো সেটআপ হয়নি।</b> ' + name + '-এ প্রজেক্ট বানিয়ে নিচের তথ্যগুলো বসাও (ধাপ: docs/' + (pv === 'supabase' ? 'SUPABASE' : 'FIREBASE') + '-SETUP-bn.md)।') + '</div>' +
+      (pv === 'supabase'
+        ? inp('cfu', 'Project URL', same ? c.url : '', 'https://abcdxyz.supabase.co') + inp('cfk', 'API Key (anon / publishable)', same ? c.apiKey : '', 'eyJ… বা sb_publishable_…')
+        : inp('cfp', 'Project ID', same ? c.projectId : '', 'যেমন wbbse-smart-study-12ab3') + inp('cfk', 'Web API Key', same ? c.apiKey : '', 'AIza… দিয়ে শুরু')) +
+      inp('cfm', 'অ্যাডমিন ইমেইল (' + name + '-এ যেটা বানিয়েছ)', c.adminEmail, 'you@example.com', 'text') +
+      '<button class="btn ghost block" data-a="admBkCloudSave">সেটআপ সংরক্ষণ করো</button>' +
+      '<button class="btn ghost block" data-a="admBkCloudJson">cloud.json বানাও (GitHub-এ একবার তুলতে হবে)</button>' +
+      '<div class="muted small">cloud.json সাইটে তুললে ছাত্রদের অ্যাপ নিজে বুঝে নেয় কোথা থেকে কনটেন্ট আনবে। (এতে গোপন কিছু নেই: শুধু URL/ID, প্রকাশ্য key ও ইমেইল। অ্যাডমিন পাসওয়ার্ড কখনো এতে যায় না।)</div>' +
+      '<hr style="border:0;border-top:1px solid var(--line,#ccc);width:100%">' +
+      inp('cfw', 'অ্যাডমিন পাসওয়ার্ড (' + name + '-এর, শুধু এই প্রকাশের জন্য)', '', '', 'password') +
+      '<button class="btn block" data-a="admBkCloudPub">ক্লাউডে প্রকাশ করো</button>' +
+      '<div class="muted small">পাসওয়ার্ড কোথাও সংরক্ষণ হয় না। প্রকাশের পর ছাত্রদের অ্যাপ খুললেই (ইন্টারনেট থাকলে) নতুন কনটেন্ট চলে আসে। PDF, ছবি ও ছাত্রের অগ্রগতি যায় না।</div>' +
+      (ls.get('hostedAt', '') ? '<div class="small">শেষ প্রকাশ: <b>' + fmtDate(ls.get('hostedAt', '')) + '</b></div>' : '');
+  }
+  function cloudFormCfg() {
+    var pv = cloudProv(), em = cfgVal('cfm');
+    return pv === 'supabase' ? { provider: 'supabase', url: cfgVal('cfu'), apiKey: cfgVal('cfk'), adminEmail: em } : { provider: 'firebase', projectId: cfgVal('cfp'), apiKey: cfgVal('cfk'), adminEmail: em };
+  }
+  function cfgVal(id) { var e = document.getElementById(id); return e ? e.value.trim() : ''; }
   async function bkAction(a, d) {
     var o = bkOpt();
     if (a === 'admBkScope') { o.scope = d.v; S.p.bkText = ''; render(true); }
@@ -1882,6 +1918,34 @@
       saveText(JSON.stringify(b.bk), nm);
       ls.set('lastBackup', b.bk.created); render(true);
       toast('ব্যাকআপ ডাউনলোড শুরু হয়েছে');
+    }
+    else if (a === 'admBkCloudProv') { S.p.cloudProv = d.v; render(true); }
+    else if (a === 'admBkCloudSave') {
+      var sr = W.db.cloud.setConfig(cloudFormCfg());
+      if (!sr.ok) { admMsg(sr.error); return; }
+      render(true); toast('ক্লাউড সেটআপ সংরক্ষিত');
+    }
+    else if (a === 'admBkCloudJson') {
+      var sv = W.db.cloud.setConfig(cloudFormCfg());
+      if (!sv.ok) { admMsg(sv.error); return; }
+      saveText(W.db.cloud.configJson(), 'cloud.json'); toast('cloud.json নামছে — এটি GitHub-এ তোলো');
+    }
+    else if (a === 'admBkCloudPub') {
+      var pw = cfgVal('cfw'), em = cfgVal('cfm') || (W.db.cloud.config() || {}).adminEmail || '';
+      if (!W.db.cloud.configured() || W.db.cloud.provider() !== cloudProv()) { var sv2 = W.db.cloud.setConfig(Object.assign(cloudFormCfg(), { adminEmail: em })); if (!sv2.ok) { admMsg(sv2.error); return; } }
+      if (S.p.cloudBusy) return;
+      S.p.cloudBusy = true; admMsg('প্রকাশ হচ্ছে… অ্যাপ বন্ধ কোরো না।');
+      var pr = await W.db.cloud.publish(em, pw, { progress: function (n, t) { admMsg('প্রকাশ হচ্ছে… ' + bn(n) + '/' + bn(t)); } });
+      S.p.cloudBusy = false;
+      var pe = document.getElementById('cfw'); if (pe) pe.value = '';
+      if (!pr.ok) { admMsg(pr.error || 'প্রকাশ করা যায়নি।'); return; }
+      render(true); toast('প্রকাশ হয়েছে (' + bn(pr.chapters) + 'টি অধ্যায়)');
+    }
+    else if (a === 'admBkPub') {
+      var pb = await W.db.hosted.build();
+      if (!pb.ok) { admMsg(pb.error || 'প্রকাশের ফাইল বানানো যায়নি।'); return; }
+      saveText(JSON.stringify(pb.backup), 'content.json'); render(true);
+      toast('content.json নামছে — এটি GitHub-এ তোলো');
     }
     else if (a === 'admBkShow') {
       var b2 = await bkBuild(); if (!b2) return;
@@ -2426,6 +2490,7 @@
         break;
       case 'backToChapter': go('chapter', { id: S.pr.chid, tab: 'mcq' }, { replace: true }); break;
       case 'sheet': openSheet(); break;
+      case 'hostedSync': syncHosted(true, false); break;
       case 'sheetClose': closeSheet(); break;
       case 'welcomeDone': ls.set('welcomed', true); go('home', {}, { top: true }); break;
       case 'welcomeAgain': S.view = 'welcome'; S.stack = []; render(); break;
@@ -2503,6 +2568,29 @@
   });
 
   /* ---------- চালু ---------- */
+  /* অ্যাডমিনের প্রকাশ করা content.json নামিয়ে মেলানো। manual=true হলে বার্তা দেখায় */
+  async function syncHosted(manual, force) {
+    if (S.p.hostBusy) return;
+    S.p.hostBusy = true;
+    try {
+      try { await W.db.cloud.loadRemote(); } catch (e0) { /* cloud.json না থাকলে চলবে */ }
+      var r;
+      if (W.db.cloud.configured()) {
+        r = await W.db.cloud.sync({ force: !!force });
+        if (r && (r.none || r.nocloud)) r = await W.db.hosted.sync({ force: !!force });
+      } else r = await W.db.hosted.sync({ force: !!force });
+      if (r && r.applied) { await refresh(); render(true); toast('নতুন কনটেন্ট এসেছে (' + bn(r.chapters) + 'টি অধ্যায়)'); }
+      else if (manual) {
+        if (r.skipped) toast('এটি অ্যাডমিনের ফোন, তাই নিজে নিজে হালনাগাদ হয় না।');
+        else if (r.offline) toast('ইন্টারনেট পাওয়া যাচ্ছে না। পরে চেষ্টা করো।');
+        else if (!r.ok) toast(r.error || 'কনটেন্ট আনা যায়নি।');
+        else if (r.none) toast('এখনো কোনো প্রকাশ করা কনটেন্ট পাওয়া যায়নি।');
+        else toast('তোমার কনটেন্ট আগে থেকেই নতুন আছে।');
+      }
+    } catch (e) { if (manual) toast('কনটেন্ট আনা যায়নি।'); }
+    S.p.hostBusy = false;
+    if (manual) closeSheet();
+  }
   async function boot() {
     try {
       $('splash-logo').innerHTML = logo(96);
@@ -2515,6 +2603,7 @@
       S.admin = W.auth.sessionValid();
       pwaInit();
       packCount();
+      if (!window.__PREVIEW__ && navigator.onLine !== false) setTimeout(function () { syncHosted(false); }, 1200);
       if (!window.__PREVIEW__ && navigator.onLine !== false) setTimeout(function () { W.packs.sync().then(function (r) { if (r && (r.added || r.updated)) { toast(bn(r.added + r.updated) + 'টি বইয়ের তথ্য হালনাগাদ হয়েছে'); packCount(); } }).catch(function () { /* ঠিক আছে */ }); }, 3000);
       if (!ls.get('welcomed', false)) S.view = 'welcome';
       await render();

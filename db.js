@@ -960,6 +960,342 @@
     }
   };
 
+  /* ---------- সবার জন্য প্রকাশ করা কনটেন্ট (content.json) ----------
+     অ্যাডমিন প্রকাশের ফাইল বানায় (শুধু ক্লাস/বিষয়/অধ্যায়/নোট/MCQ/SAQ/Activity; অগ্রগতি, PDF, সেটিংস নয়)।
+     ছাত্রের অ্যাপ হোস্ট করা content.json নামিয়ে মিলিয়ে নেয়; ছাত্রের নিজের অগ্রগতি ও বুকমার্কে হাত দেয় না।
+     অ্যাডমিনের ডিভাইসে নিজে নিজে হালনাগাদ হয় না (স্থানীয় সম্পাদনা মুছে না যাওয়ার জন্য)। */
+  var HOST_KEY = 'hostedIds', HOST_MAX = 30 * 1024 * 1024;
+  function hostIds(d) {
+    return { subjects: (d.subjects || []).map(function (r) { return r.id; }), chapters: (d.chapters || []).map(function (r) { return r.id; }) };
+  }
+  api.hosted = {
+    build: async function () {
+      var r = await api.exportBackup({ scope: { type: 'all' }, pdfs: false, images: false, progress: false, settings: false });
+      if (!r.ok) return r;
+      var pub = new Date().toISOString();
+      r.backup.hosted = { v: 1, published: pub };
+      W.ls.set('hostedAt', pub); W.ls.set('adminDev', true); W.ls.set(HOST_KEY, hostIds(r.backup.data));
+      return { ok: true, backup: r.backup, published: pub };
+    },
+    apply: async function (bk, o) {
+      o = o || {};
+      if (!bk || typeof bk !== 'object' || !bk.hosted || typeof bk.hosted.published !== 'string') return { ok: false, error: 'এটি প্রকাশের কনটেন্ট ফাইল নয়।' };
+      if (!o.force && bk.hosted.published <= String(W.ls.get('hostedAt', ''))) return { ok: true, same: true };
+      var v = await validateBackup(bk);
+      if (!v.ok) return { ok: false, error: 'প্রকাশ করা ফাইলে সমস্যা: ' + v.errors[0] };
+      var d = bk.data, prev = W.ls.get(HOST_KEY, null);
+      var r = await restoreBackup(bk, { mode: 'merge' });
+      if (!r.ok) return { ok: false, error: (r.errors && r.errors[0]) || 'কনটেন্ট বসানো যায়নি।' };
+      var removed = 0, i, k;
+      var newSub = idSet(d.subjects || []), newCh = idSet(d.chapters || []);
+      if (prev) {
+        for (i = 0; i < (prev.subjects || []).length; i++) if (!inSet(newSub, prev.subjects[i]) && await be.get('subjects', prev.subjects[i])) { await api.struct.deleteSubject(prev.subjects[i]); removed++; }
+        for (i = 0; i < (prev.chapters || []).length; i++) if (!inSet(newCh, prev.chapters[i]) && await be.get('chapters', prev.chapters[i])) { await api.struct.deleteChapter(prev.chapters[i]); removed++; }
+      }
+      var kids = ['notes', 'mcqs', 'saqs', 'activities'];
+      for (k = 0; k < kids.length; k++) {
+        var keep = idSet(d[kids[k]] || []), rows = await be.getAll(kids[k]);
+        for (i = 0; i < rows.length; i++) if (inSet(newCh, rows[i].chapterId) && !inSet(keep, rows[i].id)) { await be.del(kids[k], rows[i].id); removed++; }
+      }
+      W.ls.set('hostedAt', bk.hosted.published); W.ls.set(HOST_KEY, hostIds(d));
+      return { ok: true, applied: true, chapters: (d.chapters || []).length, removed: removed, published: bk.hosted.published };
+    },
+    sync: async function (o) {
+      o = o || {};
+      if (!o.force && W.ls.get('adminDev', false)) return { ok: true, skipped: 'admin' };
+      var f = o.fetch || (g.fetch && g.fetch.bind(g));
+      if (!f) return { ok: false, error: 'এই ব্রাউজারে নেটওয়ার্ক নেই।' };
+      var res, text;
+      try { res = await f(o.url || 'content.json', { cache: 'no-store' }); } catch (e) { return { ok: false, offline: true, error: 'ইন্টারনেট পাওয়া যাচ্ছে না।' }; }
+      if (!res || !res.ok) return { ok: true, none: true };
+      try { text = await res.text(); } catch (e2) { return { ok: false, error: 'ফাইল পড়া যায়নি।' }; }
+      if (text.length > HOST_MAX) return { ok: false, error: 'প্রকাশ করা ফাইল খুব বড় (৩০ MB-এর বেশি)।' };
+      var bk; try { bk = JSON.parse(text.replace(/^﻿/, '')); } catch (e3) { return { ok: true, none: true }; }
+      if (!bk || bk.format !== BK_FORMAT) return { ok: true, none: true };
+      return api.hosted.apply(bk, o);
+    }
+  };
+
+  /* ---------- ক্লাউড প্রকাশ (Firebase Firestore বা Supabase, REST) ----------
+     অ্যাডমিন (ইমেইল+পাসওয়ার্ডে সাইন-ইন করে) কনটেন্ট ক্লাউডে লেখে; ছাত্রের অ্যাপ লগইন ছাড়া পড়ে।
+     পাসওয়ার্ড কোথাও সংরক্ষণ হয় না। Project ID/URL ও API key গোপন নয় (প্রকাশ্য key);
+     লেখার সুরক্ষা সার্ভারের নিয়মে (Firebase Rules / Supabase RLS — শুধু অ্যাডমিনের ইমেইল)।
+     দুটি "ট্রান্সপোর্ট" (FB, SB) একই ৬টি কাজ করে: ver, env, list, ids, auth, commit, putMeta। */
+  var CL_KEY = 'cloudCfg', CL_BATCH_BYTES = 3 * 1024 * 1024, CL_DOC_MAX = 900000;
+  function clProv(c) { return c && (c.provider === 'supabase' || (!c.provider && c.url && !c.projectId)) ? 'supabase' : 'firebase'; }
+  function clCfg() {
+    var c = W.ls.get(CL_KEY, null); if (!c || !c.apiKey) return null;
+    return clProv(c) === 'supabase' ? (c.url ? c : null) : (c.projectId ? c : null);
+  }
+  function sbUrl(u) {
+    u = String(u || '').trim().replace(/\/+$/, '');
+    var m = /^(https:\/\/[A-Za-z0-9.-]+\.[A-Za-z]{2,})(?:\/.*)?$/.exec(u); return m ? m[1].toLowerCase() : '';
+  }
+  function clValid(c) {
+    if (!c || typeof c !== 'object') return 'সেটআপের তথ্য নেই।';
+    if (clProv(c) === 'supabase') {
+      if (!sbUrl(c.url)) return 'Project URL ঠিক নয় (https://……supabase.co এভাবে হবে)।';
+      if (!/^[A-Za-z0-9_.-]{20,600}$/.test(String(c.apiKey || '').trim())) return 'API key ঠিক নয় (anon/publishable key; eyJ… বা sb_publishable_… দিয়ে শুরু)।';
+    } else {
+      if (!/^[a-z][a-z0-9-]{3,38}[a-z0-9]$/.test(String(c.projectId || '').trim())) return 'Project ID ঠিক নয় (ছোট হাতের ইংরেজি অক্ষর, সংখ্যা ও ড্যাশ)।';
+      if (!/^[A-Za-z0-9_-]{20,80}$/.test(String(c.apiKey || '').trim())) return 'API key ঠিক নয় (সাধারণত AIza দিয়ে শুরু)।';
+    }
+    if (c.adminEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(c.adminEmail).trim())) return 'ইমেইল ঠিক নয়।';
+    return '';
+  }
+  function clBase(c) { return 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(c.projectId) + '/databases/(default)/documents'; }
+  function clName(c, path) { return 'projects/' + c.projectId + '/databases/(default)/documents/' + path; }
+  function clErr(status, j, where) {
+    var m = j && j.error && (j.error.message || '') || '', st = j && j.error && j.error.status || '';
+    if (/EMAIL_NOT_FOUND|INVALID_PASSWORD|INVALID_LOGIN_CREDENTIALS|USER_DISABLED/.test(m)) return 'ইমেইল বা পাসওয়ার্ড ভুল।';
+    if (/TOO_MANY_ATTEMPTS/.test(m)) return 'অনেকবার ভুল হয়েছে, কিছুক্ষণ পরে চেষ্টা করো।';
+    if (/API key not valid|API_KEY_INVALID/i.test(m)) return 'API key ভুল।';
+    if (status === 403 || st === 'PERMISSION_DENIED') return 'অনুমতি নেই — Firestore Rules ঠিকমতো বসানো হয়েছে কিনা এবং এই ইমেইলটিই অ্যাডমিন কিনা দেখো।';
+    if (status === 404 || st === 'NOT_FOUND') return where === 'read' ? '' : 'Firestore ডাটাবেস পাওয়া যায়নি — Firebase-এ Firestore চালু করেছ কিনা দেখো।';
+    if (status === 429 || st === 'RESOURCE_EXHAUSTED') return 'আজকের ফ্রি সীমা শেষ। কাল আবার চেষ্টা করো।';
+    return 'ক্লাউডে সমস্যা (' + (status || 'নেটওয়ার্ক') + ')' + (m ? ': ' + m.slice(0, 80) : '');
+  }
+  function sbErr(status, j, where) {
+    var code = j && (j.error_code || j.code) || '', m = j && (j.msg || j.message || j.error_description || (typeof j.error === 'string' ? j.error : '')) || '';
+    if (/invalid_credentials|Invalid login credentials|user_not_found/i.test(code + ' ' + m)) return 'ইমেইল বা পাসওয়ার্ড ভুল।';
+    if (/email_not_confirmed/i.test(code + m)) return 'এই ইউজারের ইমেইল নিশ্চিত নয় — Supabase-এ Users-এ গিয়ে ইউজারটি Confirm করো (বা Auto Confirm টিক দিয়ে আবার বানাও)।';
+    if (status === 429 || /over_request_rate_limit|rate limit/i.test(code + m)) return 'অনেকবার চেষ্টা হয়েছে, কিছুক্ষণ পরে চেষ্টা করো।';
+    if (/Invalid API key|invalid.*apikey|No API key/i.test(m) || (status === 401 && /JWS|JWT|apikey/i.test(m) && where !== 'write')) return 'API key ভুল।';
+    if (code === '42501' || status === 403 || (status === 401 && where === 'write')) return 'অনুমতি নেই — SQL ঠিকমতো চালানো হয়েছে কিনা এবং এই ইমেইলটিই অ্যাডমিন কিনা দেখো।';
+    if (status === 404 || code === 'PGRST205' || code === '42P01') return where === 'read' ? '' : 'wss_docs টেবিল পাওয়া যায়নি — Supabase-এ SQL চালিয়েছ কিনা দেখো।';
+    if (status === 402 || status === 540 || status === 503) return 'Supabase প্রজেক্ট এখন বন্ধ (pause) থাকতে পারে — Supabase ড্যাশবোর্ডে গিয়ে Restore করো।';
+    return 'ক্লাউডে সমস্যা (' + (status || 'নেটওয়ার্ক') + ')' + (m ? ': ' + String(m).slice(0, 80) : '');
+  }
+  async function clFetch(url, opt, f) {
+    f = f || (g.fetch && g.fetch.bind(g));
+    if (!f) return { ok: false, status: 0, error: 'এই ব্রাউজারে নেটওয়ার্ক নেই।' };
+    var res; try { res = await f(url, opt); } catch (e) { return { ok: false, status: 0, offline: true, error: 'ইন্টারনেট পাওয়া যাচ্ছে না।' }; }
+    var j = null; try { j = await res.json(); } catch (e2) { j = null; }
+    return { ok: res.ok, status: res.status, json: j };
+  }
+  function clPieces(bk) {
+    var d = bk.data, out = {}, grp = {}, kids = ['notes', 'mcqs', 'saqs', 'activities'], i, k;
+    out.struct0 = JSON.stringify({ classes: d.classes || [], subjects: d.subjects || [] });
+    (d.chapters || []).forEach(function (ch) { grp[ch.id] = { chapter: ch, notes: [], mcqs: [], saqs: [], activities: [] }; });
+    for (k = 0; k < kids.length; k++) (d[kids[k]] || []).forEach(function (r) { if (grp[r.chapterId]) grp[r.chapterId][kids[k]].push(r); });
+    var used = {};
+    Object.keys(grp).forEach(function (id) {
+      var base = 'c_' + String(id).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 60) + '_' + hash(String(id)), n = base, x = 2;
+      while (used[n]) n = base + '_' + (x++);
+      used[n] = 1; out[n] = JSON.stringify(grp[id]);
+    });
+    return out;
+  }
+  function byteLen(str) { try { return new TextEncoder().encode(str).length; } catch (e) { return str.length * 3; } }
+  function strField(d, k) { return d && d.fields && d.fields[k] && d.fields[k].stringValue; }
+  function fail(r, err, where) { return { ok: false, offline: !!r.offline, status: r.status, error: r.offline ? r.error : err(r.status, r.json, where) }; }
+
+  /* --- Firebase Firestore --- */
+  var FB = {
+    maxOps: 100,
+    async auth(c, email, pw, f) {
+      var r = await clFetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + encodeURIComponent(c.apiKey), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: email, password: pw, returnSecureToken: true }) }, f);
+      if (!r.ok) return { ok: false, error: r.offline ? r.error : clErr(r.status, r.json, 'auth') };
+      if (!r.json || !r.json.idToken) return { ok: false, error: 'সাইন-ইন সম্পূর্ণ হয়নি।' };
+      return { ok: true, token: r.json.idToken };
+    },
+    async list(c, f) {
+      var docs = [], tok = '';
+      for (var guard = 0; guard < 200; guard++) {
+        var r = await clFetch(clBase(c) + '/content?pageSize=300' + (tok ? '&pageToken=' + encodeURIComponent(tok) : ''), { cache: 'no-store' }, f);
+        if (!r.ok) { if (r.status === 404) return { ok: true, docs: docs }; return fail(r, clErr, 'read'); }
+        (r.json && r.json.documents || []).forEach(function (d) { docs.push({ id: d.name.slice(d.name.lastIndexOf('/') + 1), data: strField(d, 'data') }); });
+        tok = r.json && r.json.nextPageToken || ''; if (!tok) break;
+      }
+      return { ok: true, docs: docs };
+    },
+    async ids(c, f) { var r = await FB.list(c, f); if (!r.ok) return r; return { ok: true, ids: r.docs.map(function (d) { return d.id; }) }; },
+    async ver(c, f) {
+      var r = await clFetch(clBase(c) + '/meta/version', { cache: 'no-store' }, f);
+      if (!r.ok) { if (r.status === 404) return { ok: true, none: true }; return fail(r, clErr, 'read'); }
+      var p = strField(r.json, 'published'); return p ? { ok: true, published: p } : { ok: true, none: true };
+    },
+    async env(c, f) {
+      var r = await clFetch(clBase(c) + '/meta/envelope', { cache: 'no-store' }, f);
+      if (!r.ok) return fail(r, clErr, 'read'); return { ok: true, data: strField(r.json, 'data') };
+    },
+    async commit(c, tok, ops, f) {
+      var writes = ops.map(function (o) { return o.del ? { delete: clName(c, 'content/' + o.del) } : { update: { name: clName(c, 'content/' + o.id), fields: { data: { stringValue: o.data } } } }; });
+      var r = await clFetch(clBase(c) + ':commit', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tok }, body: JSON.stringify({ writes: writes }) }, f);
+      return r.ok ? { ok: true } : fail(r, clErr, 'write');
+    },
+    async putMeta(c, tok, envJson, published, count, f) {
+      var r = await clFetch(clBase(c) + ':commit', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tok }, body: JSON.stringify({ writes: [
+        { update: { name: clName(c, 'meta/envelope'), fields: { data: { stringValue: envJson } } } },
+        { update: { name: clName(c, 'meta/version'), fields: { published: { stringValue: published }, count: { integerValue: String(count) } } } }
+      ] }) }, f);
+      return r.ok ? { ok: true } : fail(r, clErr, 'write');
+    }
+  };
+
+  /* --- Supabase (PostgREST + GoTrue) — একটিই টেবিল wss_docs(id text pk, data text) ---
+     id: "content/<নাম>", "meta/envelope", "meta/version" (data = {"published":…,"count":…}) */
+  function sbH(c, tok, extra) {
+    var h = { apikey: c.apiKey }; if (tok) h.authorization = 'Bearer ' + tok;
+    if (extra) for (var k in extra) h[k] = extra[k]; return h;
+  }
+  function sbTable(c) { return sbUrl(c.url) + '/rest/v1/wss_docs'; }
+  function inList(ids) { return '(' + ids.map(function (i) { return '"' + String(i).replace(/["\\]/g, '') + '"'; }).join(',') + ')'; }
+  var SB = {
+    maxOps: 40,
+    async auth(c, email, pw, f) {
+      var r = await clFetch(sbUrl(c.url) + '/auth/v1/token?grant_type=password', { method: 'POST', headers: sbH(c, '', { 'content-type': 'application/json' }), body: JSON.stringify({ email: email, password: pw }) }, f);
+      if (!r.ok) return { ok: false, error: r.offline ? r.error : sbErr(r.status, r.json, 'auth') };
+      if (!r.json || !r.json.access_token) return { ok: false, error: 'সাইন-ইন সম্পূর্ণ হয়নি।' };
+      return { ok: true, token: r.json.access_token };
+    },
+    async list(c, f) {
+      var docs = [], off = 0, PAGE = 20;
+      for (var guard = 0; guard < 500; guard++) {
+        var r = await clFetch(sbTable(c) + '?select=id,data&id=like.' + encodeURIComponent('content/*') + '&order=id&limit=' + PAGE + '&offset=' + off, { headers: sbH(c), cache: 'no-store' }, f);
+        if (!r.ok) { if (r.status === 404) return { ok: true, docs: docs }; return fail(r, sbErr, 'read'); }
+        var rows = Array.isArray(r.json) ? r.json : [];
+        rows.forEach(function (d) { docs.push({ id: String(d.id).replace(/^content\//, ''), data: d.data }); });
+        if (!rows.length) break; off += rows.length;
+      }
+      return { ok: true, docs: docs };
+    },
+    async ids(c, f) {
+      var out = [], off = 0, PAGE = 500;
+      for (var guard = 0; guard < 200; guard++) {
+        var r = await clFetch(sbTable(c) + '?select=id&id=like.' + encodeURIComponent('content/*') + '&order=id&limit=' + PAGE + '&offset=' + off, { headers: sbH(c), cache: 'no-store' }, f);
+        if (!r.ok) { if (r.status === 404) return { ok: true, ids: out }; return fail(r, sbErr, 'read'); }
+        var rows = Array.isArray(r.json) ? r.json : [];
+        rows.forEach(function (d) { out.push(String(d.id).replace(/^content\//, '')); });
+        if (!rows.length) break; off += rows.length;
+      }
+      return { ok: true, ids: out };
+    },
+    async one(c, id, f) {
+      var r = await clFetch(sbTable(c) + '?select=data&id=eq.' + encodeURIComponent(id), { headers: sbH(c), cache: 'no-store' }, f);
+      if (!r.ok) return r; return { ok: true, row: Array.isArray(r.json) && r.json[0] || null };
+    },
+    async ver(c, f) {
+      var r = await SB.one(c, 'meta/version', f);
+      if (!r.ok) { if (r.status === 404) return { ok: true, none: true }; return fail(r, sbErr, 'read'); }
+      if (!r.row) return { ok: true, none: true };
+      try { var v = JSON.parse(r.row.data); return v && v.published ? { ok: true, published: v.published } : { ok: true, none: true }; } catch (e) { return { ok: true, none: true }; }
+    },
+    async env(c, f) {
+      var r = await SB.one(c, 'meta/envelope', f);
+      if (!r.ok) return fail(r, sbErr, 'read'); return { ok: true, data: r.row ? r.row.data : null };
+    },
+    async upsert(c, tok, rows, f) {
+      var r = await clFetch(sbTable(c) + '?on_conflict=id', { method: 'POST', headers: sbH(c, tok, { 'content-type': 'application/json', prefer: 'resolution=merge-duplicates,return=minimal' }), body: JSON.stringify(rows) }, f);
+      return r.ok || r.status === 204 ? { ok: true } : fail(r, sbErr, 'write');
+    },
+    async commit(c, tok, ops, f) {
+      var puts = [], dels = [];
+      ops.forEach(function (o) { if (o.del) dels.push('content/' + o.del); else puts.push({ id: 'content/' + o.id, data: o.data }); });
+      if (puts.length) { var a = await SB.upsert(c, tok, puts, f); if (!a.ok) return a; }
+      if (dels.length) {
+        var r = await clFetch(sbTable(c) + '?id=in.' + encodeURIComponent(inList(dels)), { method: 'DELETE', headers: sbH(c, tok, { prefer: 'return=minimal' }) }, f);
+        if (!r.ok && r.status !== 204) return fail(r, sbErr, 'write');
+      }
+      return { ok: true };
+    },
+    async putMeta(c, tok, envJson, published, count, f) {
+      return SB.upsert(c, tok, [{ id: 'meta/envelope', data: envJson }, { id: 'meta/version', data: JSON.stringify({ published: published, count: count }) }], f);
+    }
+  };
+  function tp(c) { return clProv(c) === 'supabase' ? SB : FB; }
+
+  api.cloud = {
+    config: clCfg,
+    provider: function () { var c = clCfg(); return c ? clProv(c) : ''; },
+    configured: function () { return !!clCfg(); },
+    label: function () { var c = clCfg(); return c ? (clProv(c) === 'supabase' ? sbUrl(c.url) : c.projectId) : ''; },
+    setConfig: function (c) {
+      var e = clValid(c); if (e) return { ok: false, error: e };
+      var cfg;
+      if (clProv(c) === 'supabase') cfg = { provider: 'supabase', url: sbUrl(c.url), apiKey: String(c.apiKey).trim() };
+      else cfg = { provider: 'firebase', projectId: String(c.projectId).trim(), apiKey: String(c.apiKey).trim() };
+      if (c.adminEmail) cfg.adminEmail = String(c.adminEmail).trim();
+      W.ls.set(CL_KEY, cfg); return { ok: true, config: cfg };
+    },
+    configJson: function () {
+      var c = clCfg(); if (!c) return '';
+      return JSON.stringify(clProv(c) === 'supabase'
+        ? { provider: 'supabase', url: c.url, apiKey: c.apiKey, adminEmail: c.adminEmail || '' }
+        : { provider: 'firebase', projectId: c.projectId, apiKey: c.apiKey, adminEmail: c.adminEmail || '' }, null, 2);
+    },
+    // হোস্ট করা cloud.json থেকে সেটআপ আনা (ছাত্রের অ্যাপের জন্য)
+    loadRemote: async function (o) {
+      o = o || {};
+      var r = await clFetch(o.url || 'cloud.json', { cache: 'no-store' }, o.fetch);
+      if (!r.ok || !r.json || clValid(r.json)) return { ok: true, none: true };
+      var cur = clCfg(), j = r.json;
+      var same = cur && clProv(cur) === clProv(j) && cur.apiKey === j.apiKey && (clProv(j) === 'supabase' ? cur.url === sbUrl(j.url) : cur.projectId === j.projectId);
+      if (!same) api.cloud.setConfig(j);
+      return { ok: true, loaded: true };
+    },
+    publish: async function (email, pw, o) {
+      o = o || {};
+      var c = clCfg(); if (!c) return { ok: false, error: 'আগে ক্লাউড সেটআপ করো।' };
+      var T = tp(c);
+      email = String(email || '').trim(); if (!email || !pw) return { ok: false, error: 'অ্যাডমিন ইমেইল ও পাসওয়ার্ড লিখতে হবে।' };
+      var t = await T.auth(c, email, pw, o.fetch); if (!t.ok) return t;
+      var b = await api.hosted.build(); if (!b.ok) return b;
+      var pcs = clPieces(b.backup), ids = Object.keys(pcs), i;
+      for (i = 0; i < ids.length; i++) if (byteLen(pcs[ids[i]]) > CL_DOC_MAX) return { ok: false, error: 'একটি অধ্যায়ের লেখা খুব বড় (প্রায় ১ MB-এর বেশি)। অধ্যায়টি ভাগ করে নাও।' };
+      var ex = await T.ids(c, o.fetch); if (!ex.ok) return ex;
+      var have = {}; ex.ids.forEach(function (n) { have[n] = 1; });
+      var ops = [], sizes = [];
+      ids.forEach(function (id) { ops.push({ id: id, data: pcs[id] }); sizes.push(byteLen(pcs[id])); delete have[id]; });
+      Object.keys(have).forEach(function (n) { ops.push({ del: n }); sizes.push(100); });
+      var batch = [], bytes = 0, sent = 0;
+      async function flush() {
+        if (!batch.length) return { ok: true };
+        var r = await T.commit(c, t.token, batch, o.fetch); if (!r.ok) return r;
+        sent += batch.length; batch = []; bytes = 0; if (o.progress) o.progress(sent, ops.length); return { ok: true };
+      }
+      for (i = 0; i < ops.length; i++) {
+        if (batch.length >= T.maxOps || (batch.length && bytes + sizes[i] > CL_BATCH_BYTES)) { var fr = await flush(); if (!fr.ok) return fr; }
+        batch.push(ops[i]); bytes += sizes[i];
+      }
+      var fr2 = await flush(); if (!fr2.ok) return fr2;
+      var env = JSON.parse(JSON.stringify(b.backup)); env.data = {};
+      var mr = await T.putMeta(c, t.token, JSON.stringify(env), b.published, ids.length, o.fetch); if (!mr.ok) return mr;
+      return { ok: true, published: b.published, chapters: (b.backup.data.chapters || []).length, docs: ids.length };
+    },
+    sync: async function (o) {
+      o = o || {};
+      var c = clCfg(); if (!c) return { ok: true, none: true, nocloud: true };
+      if (!o.force && W.ls.get('adminDev', false)) return { ok: true, skipped: 'admin' };
+      var T = tp(c);
+      var vr = await T.ver(c, o.fetch);
+      if (!vr.ok) return { ok: false, offline: !!vr.offline, error: vr.error };
+      if (vr.none) return { ok: true, none: true };
+      var published = vr.published;
+      if (!o.force && published <= String(W.ls.get('hostedAt', ''))) return { ok: true, same: true };
+      var er = await T.env(c, o.fetch);
+      if (!er.ok) return { ok: false, offline: !!er.offline, error: er.error };
+      var bk; try { bk = JSON.parse(er.data); } catch (e) { return { ok: false, error: 'ক্লাউডের কনটেন্ট পড়া যায়নি।' }; }
+      var ls = await T.list(c, o.fetch); if (!ls.ok) return { ok: false, offline: !!ls.offline, error: ls.error };
+      bk.data = {}; BK_STORES.forEach(function (k) { bk.data[k] = []; });
+      try {
+        ls.docs.forEach(function (d) {
+          var v = JSON.parse(d.data || 'null'); if (!v) return;
+          if (d.id === 'struct0') { bk.data.classes = v.classes || []; bk.data.subjects = v.subjects || []; return; }
+          if (!v.chapter) return;
+          bk.data.chapters.push(v.chapter);
+          ['notes', 'mcqs', 'saqs', 'activities'].forEach(function (k) { (v[k] || []).forEach(function (r) { bk.data[k].push(r); }); });
+        });
+      } catch (e3) { return { ok: false, error: 'ক্লাউডের কনটেন্ট নষ্ট।' }; }
+      var v2 = await T.ver(c, o.fetch);
+      if (!v2.ok || v2.published !== published) return { ok: false, error: 'এখন প্রকাশ চলছে, একটু পরে আবার চেষ্টা করো।' };
+      bk.hosted = { v: 1, published: published };
+      var r = await api.hosted.apply(bk, { force: !!o.force });
+      if (r && r.applied) r.cloud = true;
+      return r;
+    }
+  };
+
   W.db = api;
 
   /* ---------- অ্যাডমিন লগইন (শুধু ক্লায়েন্ট-সাইড) ----------

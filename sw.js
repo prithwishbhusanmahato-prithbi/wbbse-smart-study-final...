@@ -1,7 +1,7 @@
 /* WBBSE Smart Study — Service Worker
    অ্যাপের ফাইল ক্যাশ করে, যাতে ইন্টারনেট ছাড়াও অ্যাপ খোলে।
    (শিক্ষামূলক কনটেন্ট থাকে IndexedDB-তে, সেটা আলাদা।) */
-var VERSION = 'wss-flat-9a771fb1';
+var VERSION = 'wss-flat-80070706';
 var BOOKS = 'wss-books-v1';   // বুক প্যাক ক্যাশ — অ্যাপ হালনাগাদে মোছা হয় না
 var APP_SHELL = [
   './',
@@ -91,7 +91,7 @@ self.addEventListener('fetch', function (e) {
   }
 
   // books/ ফোল্ডার (বুক প্যাক ও বইয়ের PDF): আগে নেটওয়ার্ক (নতুন বই ধরতে), না পেলে ফোনের ক্যাশ। অ্যাপ হালনাগাদে এই ক্যাশ মোছা হয় না।
-  if (url.origin === self.location.origin && /\/books\//.test(url.pathname)) {
+  if (url.origin === self.location.origin && (/\/books\//.test(url.pathname) || /\/(content|cloud)\.json$/.test(url.pathname))) {
     e.respondWith(
       fetch(req).then(function (res) {
         if (res && res.status === 200) { var copy = res.clone(); caches.open(BOOKS).then(function (c) { c.put(req, copy); }); }

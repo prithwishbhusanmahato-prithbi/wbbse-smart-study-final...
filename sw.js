@@ -1,7 +1,7 @@
 /* WBBSE Smart Study — Service Worker
    অ্যাপের ফাইল ক্যাশ করে, যাতে ইন্টারনেট ছাড়াও অ্যাপ খোলে।
    (শিক্ষামূলক কনটেন্ট থাকে IndexedDB-তে, সেটা আলাদা।) */
-var VERSION = 'wss-flat-80070706';
+var VERSION = 'wss-flat-80070707';
 var BOOKS = 'wss-books-v1';   // বুক প্যাক ক্যাশ — অ্যাপ হালনাগাদে মোছা হয় না
 var APP_SHELL = [
   './',
